@@ -1,21 +1,9 @@
 package toast
 
 import (
-	"bytes"
 	"errors"
-	"io/ioutil"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
-	"text/template"
-
-	"syscall"
-
-	uuid "github.com/nu7hatch/gouuid"
 )
-
-var toastTemplate *template.Template
 
 var (
 	ErrorInvalidAudio    = errors.New("toast: invalid audio")
@@ -60,87 +48,14 @@ const (
 	Long                = "long"
 )
 
-func init() {
-	toastTemplate = template.New("toast")
-	_, _ = toastTemplate.Parse(`
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-[Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-
-$APP_ID = '{{if .AppID}}{{.AppID}}{{else}}Windows App{{end}}'
-
-$template = @"
-<toast scenario="{{.Scenario}}" activationType="{{.ActivationType}}" launch="{{.ActivationArguments}}" duration="{{.Duration}}">
-	{{if or .Header.Id .Header.Title .Header.Arguments}}
-	<header id="{{.Header.Id}}" title="{{.Header.Title}}" arguments="{{.Header.Arguments}}"/>
-	{{end}}
-    <visual>
-        <binding template="ToastGeneric">
-			{{if .Banner}}
-			<image placement="hero" src="{{.Banner}}" />
-			{{end}}
-            {{if .Icon}}
-            <image placement="appLogoOverride" src="{{.Icon}}" />
-            {{end}}
-            {{if .Title}}
-            <text><![CDATA[{{.Title}}]]></text>
-            {{end}}
-            {{if .Message}}
-            <text><![CDATA[{{.Message}}]]></text>
-            {{end}}
-			{{if .Image}}
-            <image src="{{.Image}}" />
-            {{end}}
-			{{if .Attribution}}
-            <text placement="attribution">{{.Attribution}}</text>
-            {{end}}
-			{{if or .ProgressBar.Title .ProgressBar.Value .ProgressBar.ValueStringOverride .ProgressBar.Status}}
-			<progress
-                title="{{.ProgressBar.Title}}"
-                value="{{.ProgressBar.Value}}"
-                valueStringOverride="{{.ProgressBar.ValueStringOverride}}"
-                status="{{.ProgressBar.Status}}"/>
-			{{end}}
- 		</binding>
-    </visual>
-    {{if ne .Audio "silent"}}
-	<audio src="{{.Audio}}" loop="{{.Loop}}" />
-	{{else}}
-	<audio silent="true" />
-	{{end}}
-    {{if .Actions}}
-    <actions>
-		{{if or .Input.Id .Input.Type .Input.DefaultInput}}
-		<input id="{{.Input.Id}}" type="{{.Input.Type}}" defaultInput="{{.Input.DefaultInput}}">
-			{{range $select := .Input.Selections}}
-			<selection id="{{$select.Id}}" content="{{$select.Content}}"/>
-		  	{{end}}
-		</input>
-		{{end}}
-
-        {{range .Actions}}
-        <action activationType="{{.Type}}" content="{{.Label}}" arguments="{{.Arguments}}" />
-        {{end}}
-    </actions>
-    {{end}}
-</toast>
-"@
-
-$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml($template)
-$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($APP_ID).Show($toast)
-    `)
-}
-
 // Notification
 //
 // The toast notification data. The following fields are strongly recommended;
 //   - AppID
 //   - Title
 //
-// If no toastAudio is provided, then the toast notification will be silent.
-// You can set the toast to have a default audio by setting "Audio" to "toast.Default", or if your go app takes
+// If no toastAudio is provided, the default notification sound is used.
+// You can set the toast to use another sound by setting "Audio" to a toastAudio constant, or if your go app takes
 // user-provided input for audio, call the "toast.Audio(name)" func.
 //
 // The AppID is shown beneath the toast message (in certain cases), and above the notification within the Action
@@ -161,16 +76,16 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 // The following would show a notification to the user letting them know they received an email, and opens
 // gmail.com when they click the notification. It also makes the Windows 10 "mail" sound effect.
 //
-//     toast := toast.Notification{
-//         AppID:               "Google Mail",
-//         Title:               email.Subject,
-//         Message:             email.Preview,
-//         Icon:                "C:/Program Files/Google Mail/icons/logo.png",
-//         ActivationArguments: "https://gmail.com",
-//         Audio:               toast.Mail,
-//     }
+//	toast := toast.Notification{
+//	    AppID:               "Google Mail",
+//	    Title:               email.Subject,
+//	    Message:             email.Preview,
+//	    Icon:                "C:/Program Files/Google Mail/icons/logo.png",
+//	    ActivationArguments: "https://gmail.com",
+//	    Audio:               toast.Mail,
+//	}
 //
-//     err := toast.Push()
+//	err := toast.Push()
 type Notification struct {
 	// The name of your app. This value shows up in Windows 10's Action Centre, so make it
 	// something readable for your users. It can contain spaces, however special characters
@@ -235,7 +150,7 @@ type Notification struct {
 // user's choice. Examples of protocol type action buttons include: "bingmaps:?q=sushi" to open up Windows 10's
 // maps app with a pre-populated search field set to "sushi".
 //
-//     toast.Action{"protocol", "Open Maps", "bingmaps:?q=sushi"}
+//	toast.Action{"protocol", "Open Maps", "bingmaps:?q=sushi"}
 type Action struct {
 	Type        string
 	Label       string
@@ -248,7 +163,7 @@ type Action struct {
 // Defines a progress bar.
 // See https://docs.microsoft.com/en-us/windows/uwp/design/shell/tiles-and-notifications/toast-progress-bar for more info.
 //
-//     toast.ProgressBar{"Weekly playlist", 0.6, "Downloading", "15/26 songs"}
+//	toast.ProgressBar{"Weekly playlist", 0.6, "Downloading", "15/26 songs"}
 type ProgressBar struct {
 	Title               string
 	Value               float32
@@ -261,7 +176,7 @@ type ProgressBar struct {
 // Defines a header to group notification
 // See https://docs.microsoft.com/en-us/windows/uwp/design/shell/tiles-and-notifications/toast-headers?tabs=builder-syntax for more info.
 //
-//     toast.Header{"42", "This is a header", "bingmaps:?q=sushi"}
+//	toast.Header{"42", "This is a header", "bingmaps:?q=sushi"}
 type Header struct {
 	Id        string
 	Title     string
@@ -291,44 +206,32 @@ func (n *Notification) applyDefaults() {
 	}
 }
 
-func (n *Notification) buildXML() (string, error) {
-	var out bytes.Buffer
-	err := toastTemplate.Execute(&out, n)
-	if err != nil {
-		return "", err
-	}
-	return out.String(), nil
-}
-
 // Push
 //
-// Builds the Windows PowerShell script & invokes it, causing the toast to display.
+// Builds the toast XML and displays it through the native Windows Runtime
+// (WinRT) COM API on Windows. On other platforms it returns an error.
 //
-// Note: Running the PowerShell script is by far the slowest process here, and can take a few
-// seconds in some cases.
-//
-//     notification := toast.Notification{
-//         AppID: "Example App",
-//         Title: "My notification",
-//         Message: "Some message about how important something is...",
-//         Icon: "go.png",
-//         Actions: []toast.Action{
-//             {"protocol", "I'm a button", ""},
-//             {"protocol", "Me too!", ""},
-//         },
-//     }
-//     err := notification.Push()
-//     if err != nil {
-//         log.Fatalln(err)
-//     }
+//	notification := toast.Notification{
+//	    AppID: "Example App",
+//	    Title: "My notification",
+//	    Message: "Some message about how important something is...",
+//	    Icon: "go.png",
+//	    Actions: []toast.Action{
+//	        {"protocol", "I'm a button", ""},
+//	        {"protocol", "Me too!", ""},
+//	    },
+//	}
+//	err := notification.Push()
+//	if err != nil {
+//	    log.Fatalln(err)
+//	}
 func (n *Notification) Push() error {
 	n.applyDefaults()
-	xml, err := n.buildXML()
-	// fmt.Println("XML:" + xml)
+	xmlText, err := n.buildXML()
 	if err != nil {
 		return err
 	}
-	return invokeTemporaryScript(xml)
+	return showToast(n.AppID, xmlText)
 }
 
 // Audio
@@ -350,6 +253,7 @@ func (n *Notification) Push() error {
 //   - silent
 //
 // Handle the error appropriately according to how your app should work.
+//
 //goland:noinspection GoExportedFuncWithUnexportedType
 func Audio(name string) (toastAudio, error) {
 	switch strings.ToLower(name) {
@@ -423,6 +327,7 @@ func Audio(name string) (toastAudio, error) {
 //   - long
 //
 // Handle the error appropriately according to how your app should work.
+//
 //goland:noinspection GoExportedFuncWithUnexportedType
 func Duration(name string) (toastDuration, error) {
 	switch strings.ToLower(name) {
@@ -433,24 +338,4 @@ func Duration(name string) (toastDuration, error) {
 	default:
 		return Short, ErrorInvalidDuration
 	}
-}
-
-func invokeTemporaryScript(content string) error {
-	id, _ := uuid.NewV4()
-	file := filepath.Join(os.TempDir(), id.String()+".ps1")
-	defer func(name string) {
-		_ = os.Remove(name)
-	}(file)
-	bomUtf8 := []byte{0xEF, 0xBB, 0xBF}
-	out := append(bomUtf8, []byte(content)...)
-	err := ioutil.WriteFile(file, out, 0600)
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command("PowerShell", "-ExecutionPolicy", "Bypass", "-File", file)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err = cmd.Run(); err != nil {
-		return err
-	}
-	return nil
 }
